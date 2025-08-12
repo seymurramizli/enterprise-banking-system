@@ -1,0 +1,91 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_PROCESS_ROLES: 'broker,controller' # This node is both broker and controller
+      KAFKA_NODE_ID: 1
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:9093'
+      KAFKA_LISTENERS: 'PLAINTEXT://kafka:9092,PLAINTEXT_HOST://0.0.0.0:29092,CONTROLLER://kafka:9093'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT,CONTROLLER:PLAINTEXT'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      CLUSTER_ID: 'ciLJJHmfTeadLDz4K70p-w'
+
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+  # --- INIT CONTAINER: Creates Kafka Topics ---
+  kafka-init:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - kafka
+    volumes:
+      - ./kafka-setup/init-topics.sh:/tmp/init-topics.sh
+    # Use the INTERNAL broker listener for communication within Docker network
+    command: >
+      bash -c "
+        echo '=== Kafka Init Container Starting ===' &&
+        echo 'Waiting for Kafka to be ready...' &&
+        TIMEOUT=90
+        WAIT_INTERVAL=5
+        ELAPSED=0
+        # Use internal broker port (9092) to check readiness
+        until kafka-topics --bootstrap-server kafka:9092 --list > /dev/null 2>&1 || [ $$ELAPSED -ge $$TIMEOUT ]; do
+          sleep $$WAIT_INTERVAL
+          ELAPSED=$$((ELAPSED + $$WAIT_INTERVAL))
+          echo 'Still waiting for Kafka... ($$ELAPSED/$$TIMEOUT seconds)'
+        done &&
+        if [ $$ELAPSED -ge $$TIMEOUT ]; then
+          echo 'ERROR: Kafka did not become ready within $$TIMEOUT seconds!'
+          exit 1
+        fi &&
+        echo 'Kafka is ready. Creating topics...' &&
+        chmod +x /tmp/init-topics.sh &&
+        /tmp/init-topics.sh &&
+        echo '=== Kafka Topics Initialization Completed Successfully ==='
+      "
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      # Connect to Kafka's INTERNAL broker listener
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: 'true'
+
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_DB: banking_db
+      POSTGRES_USER: banking_user
+      POSTGRES_PASSWORD: banking_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
+  kafka_data:

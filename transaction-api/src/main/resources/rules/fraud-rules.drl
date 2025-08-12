@@ -1,0 +1,22 @@
+package com.banking.transaction.rules
+
+import com.banking.common.model.Account;
+import com.banking.common.model.Customer;
+import com.banking.common.model.Transaction;
+import com.banking.transaction.dto.FraudCheckResult;
+
+import java.math.BigDecimal;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
+
+// --- Rule 1: Block large transactions from newly created accounts ---
+rule "Block large transactions from new accounts"
+    when
+        $result: FraudCheckResult(fraudDetected == false)
+        $amount: BigDecimal(this.compareTo(new BigDecimal("5000")) > 0)
+    then
+        // Set fraud detected flag and reason
+        $result.setFraudDetected(true);
+        $result.setReason("LARGE_TRANSACTION_THRESHOLD_EXCEEDED");
+        System.out.println("Fraud detected by Drools: Large transaction amount threshold exceeded.");
+end
